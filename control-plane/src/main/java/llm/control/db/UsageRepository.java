@@ -24,6 +24,19 @@ public final class UsageRepository {
 
     private static final int LIMIT = 200;
 
+    // The seven measures every breakdown group carries. Token columns are
+    // NOT NULL, so their sums need no coalesce; the cost sum does, because
+    // SUM over a set of only-NULL (or zero) rows is NULL — a group of
+    // unpriced rows still renders a number.
+    private static final String MEASURES =
+            "COALESCE(sum(e.cost_micros), 0) AS cost_micros_sum, "
+                    + "count(*) FILTER (WHERE e.cost_micros IS NULL) AS unpriced_rows, "
+                    + "count(*) FILTER (WHERE e.cost_micros IS NOT NULL) AS priced_rows, "
+                    + "sum(e.input_tokens) AS input_tokens_sum, "
+                    + "sum(e.output_tokens) AS output_tokens_sum, "
+                    + "sum(e.cache_creation_input_tokens) AS cache_creation_input_tokens_sum, "
+                    + "sum(e.cache_read_input_tokens) AS cache_read_input_tokens_sum";
+
     // Every column is e.-qualified: the team filter joins teams, whose id
     // would otherwise make the bare names ambiguous.
     private static final String COLUMNS = "e.id, e.key_id, e.team_id, e.session_id, e.logical_model, "
@@ -95,9 +108,69 @@ public final class UsageRepository {
     }
 
     /**
-     * Team/date window the row listing and the totals share: composed once and
-     * bound as parameters only, so the two can never filter differently.
-     * Names stay e.-qualified — the team join makes bare ones ambiguous.
+     * Aggregate over the same window {@link #recent} lists, grouped by
+     * logical model and provider. A NULL cost is counted in
+     * {@code unpriced_rows}, never summed.
+     *
+     * @throws IllegalArgumentException when day is present but not an ISO date
+     */
+    public List<Map<String, Object>> breakdownByModel(String team, String day) {
+        Window window = new Window(team, parseDay(day));
+        return db.withConnection(conn -> {
+            String sql = "SELECT e.logical_model, e.provider, " + MEASURES
+                    + " FROM usage_events e" + window.join() + window.where()
+                    + " GROUP BY e.logical_model, e.provider"
+                    + " ORDER BY cost_micros_sum DESC, e.logical_model ASC";
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                window.bind(ps);
+                try (ResultSet rs = ps.executeQuery()) {
+                    List<Map<String, Object>> rows = new ArrayList<>();
+                    while (rs.next()) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("logical_model", rs.getString("logical_model"));
+                        row.put("provider", rs.getString("provider"));
+                        measures(rs, row);
+                        rows.add(Collections.unmodifiableMap(row));
+                    }
+                    return List.copyOf(rows);
+                }
+            }
+        });
+    }
+
+    /**
+     * Aggregate over the same window {@link #recent} lists, grouped by UTC
+     * day, ascending. A NULL cost is counted in {@code unpriced_rows},
+     * never summed.
+     *
+     * @throws IllegalArgumentException when day is present but not an ISO date
+     */
+    public List<Map<String, Object>> breakdownByDay(String team, String day) {
+        Window window = new Window(team, parseDay(day));
+        return db.withConnection(conn -> {
+            String sql = "SELECT to_char(date_trunc('day', e.ts AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day, "
+                    + MEASURES + " FROM usage_events e" + window.join() + window.where()
+                    + " GROUP BY 1 ORDER BY 1";
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                window.bind(ps);
+                try (ResultSet rs = ps.executeQuery()) {
+                    List<Map<String, Object>> rows = new ArrayList<>();
+                    while (rs.next()) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("day", rs.getString("day"));
+                        measures(rs, row);
+                        rows.add(Collections.unmodifiableMap(row));
+                    }
+                    return List.copyOf(rows);
+                }
+            }
+        });
+    }
+
+    /** Team/date window the listing, totals, and breakdowns all share:
+     * composed once and bound as parameters only, so the queries can never
+     * filter differently. Names stay e.-qualified — the team join makes bare
+     * ones ambiguous.
      */
     private record Window(String team, LocalDate day) {
 
@@ -142,6 +215,17 @@ public final class UsageRepository {
         } catch (DateTimeParseException e) {
             throw new IllegalArgumentException("day must be an ISO date (yyyy-MM-dd): " + day);
         }
+    }
+
+    /** Reads the seven shared measures into a group row, after its key columns. */
+    private static void measures(ResultSet rs, Map<String, Object> row) throws SQLException {
+        row.put("cost_micros_sum", rs.getLong("cost_micros_sum"));
+        row.put("priced_rows", rs.getLong("priced_rows"));
+        row.put("unpriced_rows", rs.getLong("unpriced_rows"));
+        row.put("input_tokens_sum", rs.getLong("input_tokens_sum"));
+        row.put("output_tokens_sum", rs.getLong("output_tokens_sum"));
+        row.put("cache_creation_input_tokens_sum", rs.getLong("cache_creation_input_tokens_sum"));
+        row.put("cache_read_input_tokens_sum", rs.getLong("cache_read_input_tokens_sum"));
     }
 
     /** Column order preserved; timestamps as Instant so the mapper writes ISO-8601. */

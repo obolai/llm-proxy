@@ -10,6 +10,7 @@ import llm.control.db.TeamRepository;
 import llm.control.db.UncheckedSQLException;
 import llm.control.db.UsageRepository;
 import llm.control.http.AdminJson;
+import llm.control.http.Dtos.BreakdownView;
 import llm.control.http.Dtos.CreatedKey;
 import llm.control.http.Dtos.CreateKeyRequest;
 import llm.control.http.Dtos.KeyView;
@@ -32,11 +33,11 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 
 /**
- * Admin API (AGENTS.md rules 8, 13): every route except /healthz requires a
- * constant-time bearer match; every mutation writes an admin_audit row before
- * the response is sent. A plaintext key crosses the wire exactly once — in the
- * 201 that returns it — and nowhere else: it is stored only as a SHA-256 hash,
- * never logged, never listed.
+ * Admin API (AGENTS.md rules 8, 13): every route except /healthz and the
+ * static panel shell at GET / requires a constant-time bearer match; every
+ * mutation writes an admin_audit row before the response is sent. A plaintext
+ * key crosses the wire exactly once — in the 201 that returns it — and nowhere
+ * else: it is stored only as a SHA-256 hash, never logged, never listed.
  */
 public final class AdminServer implements AutoCloseable {
 
@@ -49,9 +50,11 @@ public final class AdminServer implements AutoCloseable {
     private final AuditRepository audit;
     private final UsageRepository usage;
     private final Log log;
+    private final byte[] panelShell;
 
     public AdminServer(int port, String adminToken, TeamRepository teams,
-                       KeyRepository keys, AuditRepository audit, UsageRepository usage, Log log)
+                       KeyRepository keys, AuditRepository audit, UsageRepository usage, Log log,
+                       byte[] panelShell)
             throws IOException {
         // Null when unconfigured: a blank token must not authenticate anything
         // (fail-closed — same contract as the gateway authenticator).
@@ -63,6 +66,7 @@ public final class AdminServer implements AutoCloseable {
         this.audit = audit;
         this.usage = usage;
         this.log = log;
+        this.panelShell = panelShell.clone();
         server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext("/", this::handle);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
@@ -120,6 +124,13 @@ public final class AdminServer implements AutoCloseable {
     }
 
     private void serve(HttpExchange exchange, String method, String path) throws IOException {
+        // The panel shell is static bytes with no data and no secrets — it
+        // serves without a token so a browser can load it at all; every value
+        // it shows is fetched through the token-gated routes below.
+        if ("GET".equals(method) && "/".equals(path)) {
+            shell(exchange);
+            return;
+        }
         if (!authorized(exchange)) {
             respond(exchange, 401, AdminErrors.error(401, "unauthorized",
                     "missing or invalid admin bearer token",
@@ -133,9 +144,33 @@ public final class AdminServer implements AutoCloseable {
             case "GET /keys" -> listKeys(exchange);
             case "DELETE /keys/{id}" -> revokeKey(exchange, path);
             case "GET /usage" -> usage(exchange);
+            case "GET /usage/breakdown" -> breakdown(exchange);
             default -> respond(exchange, 404, AdminErrors.error(404, "not_found",
                     "no such route: " + method + " " + path,
-                    "routes: POST|GET /keys, DELETE /keys/{id}, POST|GET /teams, GET /usage, GET /healthz"));
+                    "routes: POST|GET /keys, DELETE /keys/{id}, POST|GET /teams, GET /usage, "
+                            + "GET /usage/breakdown, GET / (panel), GET /healthz"));
+        }
+    }
+
+    /** Serves the panel shell; no-store so a deploy swaps the page, not a cache. */
+    private void shell(HttpExchange exchange) throws IOException {
+        exchange.getResponseHeaders().set("content-type", "text/html; charset=utf-8");
+        exchange.getResponseHeaders().set("cache-control", "no-store");
+        exchange.sendResponseHeaders(200, panelShell.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(panelShell);
+        }
+    }
+
+    private void breakdown(HttpExchange exchange) throws IOException {
+        Map<String, String> params = query(exchange.getRequestURI().getRawQuery());
+        try {
+            respond(exchange, 200, AdminJson.MAPPER.writeValueAsBytes(new BreakdownView(
+                    usage.breakdownByModel(params.get("team"), params.get("day")),
+                    usage.breakdownByDay(params.get("team"), params.get("day")))));
+        } catch (IllegalArgumentException e) {
+            respond(exchange, 400, AdminErrors.error(400, "invalid_request", e.getMessage(),
+                    "day must be an ISO date like 2026-10-27; team is an exact team name"));
         }
     }
 

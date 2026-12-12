@@ -34,6 +34,7 @@ on the request path.
 - [Architecture](#architecture)
 - [Quickstart](#quickstart)
 - [Point a client at it](#point-a-client-at-it)
+- [Admin panel](#admin-panel)
 - [Model routing](#model-routing)
 - [Rate limits and budgets](#rate-limits-and-budgets)
 - [Configuration](#configuration)
@@ -163,6 +164,15 @@ The key is printed once. Then, for Claude Code:
 Any other Anthropic client works the same way. The full runbook, including the
 static-key bootstrap mode and revocation behaviour, is in
 `docs/notes/phase-2-bootstrap.md`.
+
+## Admin panel
+
+`http://127.0.0.1:31081/` serves a read-only usage view in the browser:
+paste `LLM_ADMIN_TOKEN`, and the page shows the window-filtered totals,
+spend grouped by model+provider and by UTC day, and the recent ledger rows —
+the same data `GET /usage` and `llm usage` answer, plus the groupings. The
+shell itself carries no data; every value is fetched through the
+token-gated admin routes, and the page mutates nothing. Refresh is manual.
 
 ## Model routing
 
@@ -304,8 +314,6 @@ log every behavioural change amends.
 - **Session affinity** — holding a session on the provider that served its
   previous turn, so a session that warmed on a failover provider keeps its
   prompt cache instead of flipping home on recovery.
-- **Admin panel** — a read-only cost and usage view over the ledger;
-  `GET /usage` already serves the data.
 - **Broader provider set** — Kimi and others, each behind the same registry,
   price book and budget path.
 

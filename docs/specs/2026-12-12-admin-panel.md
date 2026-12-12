@@ -2,10 +2,10 @@
 
 ```yaml
 id: 2026-12-12-admin-panel
-status: approved
+status: implemented
 version: 0.1
 supersedes: none
-implemented-by: ""
+implemented-by: "#26"
 criticality: T2  # a new route on the token-gated admin surface, and the first
                  # code that renders externally-influenced bytes (model names,
                  # session ids, team names) into a browser — an XSS here sits on

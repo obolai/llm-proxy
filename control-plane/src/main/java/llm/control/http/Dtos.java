@@ -30,6 +30,15 @@ public final class Dtos {
     public record UsageView(List<Map<String, Object>> rows, Map<String, Object> totals) {
     }
 
+    /**
+     * Breakdown response: the same filtered window grouped two ways — by
+     * logical model + provider, and by UTC day. Components are named for the
+     * wire (snake_case, like every key the group maps carry).
+     */
+    public record BreakdownView(List<Map<String, Object>> by_model,
+                                List<Map<String, Object>> by_day) {
+    }
+
     private Dtos() {
     }
 }

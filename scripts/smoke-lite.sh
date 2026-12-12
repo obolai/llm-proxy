@@ -636,6 +636,34 @@ if [ "$EVENTS" -le 0 ]; then
 fi
 echo "redis usage:events length: $EVENTS"
 
+echo "== admin panel serves its shell and the breakdown of live traffic"
+# The shell is static bytes: served without a token, never cached, carrying
+# none of the ledger's values. The breakdown route is token-gated and must
+# answer grouped sums for the traffic this run just generated — presence and
+# shape only; the exact sums are pinned deterministically in the suite.
+PANEL_HEADERS=$(curl -fsS -o /dev/null -D - "$ADMIN/")
+printf '%s\n' "$PANEL_HEADERS" | grep -qi '^content-type: *text/html' || {
+  echo "panel shell did not answer text/html:"
+  printf '%s\n' "$PANEL_HEADERS"
+  exit 1
+}
+printf '%s\n' "$PANEL_HEADERS" | grep -qi '^cache-control: *no-store' || {
+  echo "panel shell is missing cache-control: no-store:"
+  printf '%s\n' "$PANEL_HEADERS"
+  exit 1
+}
+curl -fsS "$ADMIN/usage/breakdown" -H "authorization: Bearer $ADMIN_TOKEN" \
+  | python3 -c 'import json,sys,datetime
+doc = json.load(sys.stdin)
+models = doc.get("by_model") or []
+days = doc.get("by_day") or []
+if not any(isinstance(m.get("input_tokens_sum"), int) and m["input_tokens_sum"] > 0 for m in models):
+    raise SystemExit(f"breakdown by_model has no group with tokens: {doc}")
+today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+if not any(d.get("day") == today for d in days):
+    raise SystemExit(f"breakdown by_day has no entry for today ({today}): {days}")
+print("panel: shell OK (text/html, no-store); breakdown grouped, today present")'
+
 echo "== revoked key no longer authenticates"
 curl -fsS -X DELETE "$ADMIN/keys/$KEY_ID" -H "authorization: Bearer $ADMIN_TOKEN" > /dev/null
 # A gateway replica may still authenticate the key from its 60s policy cache,

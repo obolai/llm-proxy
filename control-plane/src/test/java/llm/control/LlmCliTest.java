@@ -31,7 +31,8 @@ class LlmCliTest {
         new Migrations(DB).run();
         server = new AdminServer(0, "cli-token",
                 new TeamRepository(DB), new KeyRepository(DB), new AuditRepository(DB),
-                new UsageRepository(DB), LogCapture.silent());
+                new UsageRepository(DB), LogCapture.silent(),
+                PanelAsset.load());
         base = server.baseUrl();
     }
 

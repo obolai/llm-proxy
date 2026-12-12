@@ -41,7 +41,7 @@ class AdminRequestLogTest {
         new Migrations(DB).run();
         server = new AdminServer(0, TOKEN,
                 new TeamRepository(DB), new KeyRepository(DB), new AuditRepository(DB),
-                new UsageRepository(DB), logs.log());
+                new UsageRepository(DB), logs.log(), PanelAsset.load());
         base = server.baseUrl();
     }
 
@@ -177,7 +177,7 @@ class AdminRequestLogTest {
         // it — answers 500 and leaves exactly one ERROR line, carrying the
         // failure and its stack rather than only a status.
         LogCapture crashLogs = new LogCapture();
-        try (AdminServer broken = new AdminServer(0, TOKEN, null, null, null, null, crashLogs.log())) {
+        try (AdminServer broken = new AdminServer(0, TOKEN, null, null, null, null, crashLogs.log(), PanelAsset.load())) {
             HttpRequest request = HttpRequest.newBuilder(URI.create(broken.baseUrl() + "/teams"))
                     .header("authorization", "Bearer " + TOKEN)
                     .GET().build();
@@ -205,7 +205,7 @@ class AdminRequestLogTest {
         LogCapture deadLogs = new LogCapture();
         try (AdminServer deadServer = new AdminServer(0, TOKEN,
                 new TeamRepository(dead), new KeyRepository(dead), new AuditRepository(dead),
-                new UsageRepository(dead), deadLogs.log())) {
+                new UsageRepository(dead), deadLogs.log(), PanelAsset.load())) {
             HttpRequest request = HttpRequest.newBuilder(
                             URI.create(deadServer.baseUrl() + "/teams"))
                     .header("authorization", "Bearer " + TOKEN)
